@@ -1,5 +1,14 @@
 node_modules
-dist
+.next
+out
+next-env.d.ts
+*.tsbuildinfo
 .env*
+!.env.example
 *.log
 .DS_Store
+
+# Local PocketBase binary and test database
+pocketbase/
+pocketbase.exe
+pb_data/

@@ -1,3 +1,5 @@
+'use client';
+
 import { useState } from 'react';
 import idioms from '../data/data.json';
 import Icon from './Icon';

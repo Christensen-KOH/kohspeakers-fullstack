@@ -1,5 +1,7 @@
+'use client';
+
 import { createContext, useCallback, useContext, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import Link from 'next/link';
 import Icon from './Icon';
 import { Modal } from './ui';
 import { MENTORS, type TutorId } from '../data/site';
@@ -70,7 +72,7 @@ function QuickBookModal({ open, onClose, initial }: { open: boolean; onClose: ()
         title="Request received!"
         footer={
           <>
-            <Link to="/games" className="btn btn-secondary" onClick={onClose}>
+            <Link href="/games" className="btn btn-secondary" onClick={onClose}>
               <Icon name="gamepad" /> Play while you wait
             </Link>
             <button type="button" className="btn btn-primary" onClick={onClose} data-autofocus>
@@ -157,7 +159,7 @@ function QuickBookModal({ open, onClose, initial }: { open: boolean; onClose: ()
           {submitting ? 'Sending…' : 'Send booking request'} {!submitting && <Icon name="arrowRight" />}
         </button>
         <p className="hint center">
-          No payment now. Prefer the full page? <Link to="/book" onClick={onClose}>Open the booking page</Link>
+          No payment now. Prefer the full page? <Link href="/book" onClick={onClose}>Open the booking page</Link>
         </p>
       </form>
     </Modal>

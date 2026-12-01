@@ -812,3 +812,9 @@ p { color: var(--muted); }
 .empty-row { padding: 40px 20px; text-align: center; color: var(--muted); }
 .btn-danger-solid { background: var(--danger); color: #fff; border-color: var(--danger); }
 .btn-danger-solid:hover { background: #b91c1c; border-color: #b91c1c; }
+
+/* Player progress panel (top bar, never over the canvas) */
+.player-actions .dropdown { position: relative; }
+.progress-panel { color: var(--ink); }
+.progress-panel .input-row input { width: 100%; min-width: 0; }
+

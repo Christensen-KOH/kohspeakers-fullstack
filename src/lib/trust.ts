@@ -4,11 +4,11 @@ import { parseGitHubUrl } from './github';
  * GitHub accounts whose repos we trust to run with the site's origin (allow-same-origin),
  * so their games can save progress in localStorage/IndexedDB.
  *
- * Set VITE_TRUSTED_GITHUB_OWNERS="Christensen-KOH,her-username" in .env.local and in
- * Netlify → Site configuration → Environment variables. The list below is the fallback
- * used when the variable is missing — add owners here too if you prefer config in code.
+ * Set NEXT_PUBLIC_TRUSTED_GITHUB_OWNERS="Christensen-KOH,her-username" in .env.local and in the
+ * server's environment at build time (NEXT_PUBLIC_ values are inlined into the bundle). The list
+ * below is the fallback used when the variable is missing.
  */
-const FALLBACK_TRUSTED_OWNERS = ['Christensen-KOH'];
+const FALLBACK_TRUSTED_OWNERS = ['Christensen-KOH', 'mariyas20092014-source'];
 
 function parseOwners(raw: string | undefined): string[] {
   return (raw ?? '')
@@ -17,7 +17,7 @@ function parseOwners(raw: string | undefined): string[] {
     .filter(Boolean);
 }
 
-const fromEnv = parseOwners(import.meta.env.VITE_TRUSTED_GITHUB_OWNERS);
+const fromEnv = parseOwners(process.env.NEXT_PUBLIC_TRUSTED_GITHUB_OWNERS);
 
 /** Lower-cased (GitHub usernames are case-insensitive). */
 export const TRUSTED_GITHUB_OWNERS: ReadonlySet<string> = new Set(

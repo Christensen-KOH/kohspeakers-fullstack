@@ -1,5 +1,3 @@
-import { supabase, supabaseConfigured } from './supabase';
-
 export interface BookingRequest {
   tutor: string;
   name: string;
@@ -10,18 +8,23 @@ export interface BookingRequest {
   goal: string;
 }
 
-/** Saves a lesson request to the Supabase `bookings` table. Returns a user-facing error message, or null on success. */
+/** Sends a lesson request to POST /api/bookings. Returns a user-facing error message, or null on success. */
 export async function submitBooking(data: BookingRequest): Promise<string | null> {
-  if (!supabaseConfigured) return 'Booking is temporarily unavailable. Please contact us on WhatsApp.';
-  const { error } = await supabase.from('bookings').insert({
-    tutor: data.tutor,
-    name: data.name,
-    email: data.email,
-    lesson_time: data.lessonTime ? new Date(data.lessonTime).toISOString() : null,
-    level: data.level,
-    goal: data.goal,
-  });
-  return error ? 'Sorry, we could not save your request. Please try again or contact us on WhatsApp.' : null;
+  try {
+    const res = await fetch('/api/bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...data,
+        lessonTime: data.lessonTime ? new Date(data.lessonTime).toISOString() : '',
+      }),
+    });
+    if (res.ok) return null;
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    return body?.error ?? 'Sorry, we could not save your request. Please try again or contact us on WhatsApp.';
+  } catch {
+    return 'Booking is temporarily unavailable. Please contact us on WhatsApp.';
+  }
 }
 
 export function readBookingForm(form: HTMLFormElement, tutor: string): BookingRequest {

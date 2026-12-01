@@ -1,4 +1,6 @@
-import { Link } from 'react-router-dom';
+'use client';
+
+import Link from 'next/link';
 import Icon, { type IconName } from './Icon';
 import { RESOURCE_TYPE_LABELS, type ContentItem, type ResourceType } from '../lib/types';
 import { actionFor, ActionButton, previewFor, type MediaPreview } from './Inspector';
@@ -64,7 +66,7 @@ export function GameCard({ to, title, description, level, cover, seed, repoUrl, 
 }) {
   return (
     <div className="card-wrap">
-      <Link to={to} className="card card-hover content-card">
+      <Link href={to} className="card card-hover content-card">
         <Cover src={cover} seed={seed} icon="gamepad">
           <div className="cover-badges">
             <span className="badge"><Icon name="gamepad" /> Game</span>
@@ -132,12 +134,12 @@ export function ResourceCard({ item, onInfo, onPreview }: { item: ContentItem; o
   );
 }
 
-/** Picks the right card for any Supabase content item. */
+/** Picks the right card for any content item. */
 export default function ContentCard({ item, onInfo }: { item: ContentItem; onInfo?: () => void }) {
   if (item.section === 'games') {
     return (
       <GameCard
-        to={`/games/${item.id}`}
+        to={`/player/${item.id}`}
         title={item.title}
         description={item.description}
         level={item.level}

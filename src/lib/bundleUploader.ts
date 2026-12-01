@@ -1,5 +1,5 @@
 import type JSZip from 'jszip';
-import { MATERIALS_BUCKET, supabase } from './supabase';
+import type PocketBase from 'pocketbase';
 
 /** One file inside a multi-file project, with lazy data so large ZIPs/repos aren't held in memory at once. */
 export interface BundleFile {
@@ -16,8 +16,8 @@ export interface BundleSummary {
 }
 
 export interface BundleUploadResult {
-  entryUrl: string;
-  bundlePrefix: string;
+  manifest: Record<string, string>;
+  entryPath: string;
   hasHtmlEntry: boolean;
 }
 
@@ -161,16 +161,22 @@ export function normalizeBundle(input: BundleFile[]): BundleSummary {
   };
 }
 
-/* ───────────── Upload / delete ───────────── */
+/* ───────────── Upload ───────────── */
 
-const CONCURRENCY = 4;
 export const MAX_BUNDLE_FILES = 1500;
+/** Files per append request; keeps each multipart body small and progress responsive. */
+const BATCH_FILES = 10;
+const BATCH_BYTES = 20 * 1024 * 1024;
 
 /**
- * Uploads every file under `bundles/<uuid>/` in the materials bucket, preserving relative paths
- * so the project's relative CSS/JS/asset references keep working.
+ * Appends every bundle file to `content_items/<recordId>.bundle_files` in small sequential batches.
+ * PocketBase stores files flat with randomized names, so we return a manifest of
+ * original relative path → stored filename; /api/bundles/<id>/<path> uses it to serve the project
+ * with its folder structure intact (relative CSS/JS/asset references keep working).
  */
-export async function uploadBundle(
+export async function uploadBundleToRecord(
+  pb: PocketBase,
+  recordId: string,
   summary: BundleSummary,
   onProgress?: (done: number, total: number, path: string) => void,
 ): Promise<BundleUploadResult> {
@@ -178,77 +184,55 @@ export async function uploadBundle(
   if (files.length === 0 || !entryPath) throw new Error('This project has no files to upload.');
   if (files.length > MAX_BUNDLE_FILES) throw new Error(`Too many files (${files.length}). The limit is ${MAX_BUNDLE_FILES}.`);
 
-  const bundlePrefix = `bundles/${crypto.randomUUID()}`;
-  const bucket = supabase.storage.from(MATERIALS_BUCKET);
+  const manifest: Record<string, string> = {};
+  let stored: string[] = [];
   let done = 0;
-  let cursor = 0;
 
-  async function worker() {
-    while (cursor < files.length) {
-      const file = files[cursor++];
-      const data = await file.getData();
-      const { error } = await bucket.upload(`${bundlePrefix}/${file.path}`, data, {
-        contentType: contentTypeFor(file.path),
-        upsert: true,
-      });
-      if (error) throw new Error(`Upload failed for “${file.path}”: ${error.message}`);
-      done += 1;
-      onProgress?.(done, files.length, file.path);
+  for (let i = 0; i < files.length; ) {
+    const batch: { path: string; blob: Blob }[] = [];
+    let bytes = 0;
+    while (i < files.length && batch.length < BATCH_FILES && (batch.length === 0 || bytes < BATCH_BYTES)) {
+      const f = files[i++];
+      const blob = await f.getData();
+      bytes += blob.size;
+      batch.push({ path: f.path, blob });
     }
-  }
-
-  try {
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, files.length) }, worker));
-  } catch (err) {
-    await deleteBundleFolder(bundlePrefix).catch(() => {});
-    throw err;
-  }
-
-  const { data } = bucket.getPublicUrl(`${bundlePrefix}/${entryPath}`);
-  return { entryUrl: data.publicUrl, bundlePrefix, hasHtmlEntry: summary.hasHtmlEntry };
-}
-
-/** Recursively lists and deletes every object under a bundle folder. */
-export async function deleteBundleFolder(bundlePrefix: string): Promise<void> {
-  if (!/^bundles\/[0-9a-f-]{36}$/i.test(bundlePrefix)) throw new Error('Refusing to delete an unexpected path.');
-  const bucket = supabase.storage.from(MATERIALS_BUCKET);
-  const paths: string[] = [];
-
-  async function walk(prefix: string) {
-    for (let offset = 0; ; offset += 1000) {
-      const { data, error } = await bucket.list(prefix, { limit: 1000, offset });
-      if (error) throw error;
-      if (!data || data.length === 0) break;
-      for (const obj of data) {
-        const full = `${prefix}/${obj.name}`;
-        // Folders come back without an id.
-        if (obj.id === null) await walk(full);
-        else paths.push(full);
-      }
-      if (data.length < 1000) break;
+    const form = new FormData();
+    for (const { path, blob } of batch) {
+      const name = path.split('/').pop() || 'file';
+      form.append('bundle_files+', new File([blob], name, { type: contentTypeFor(path) }));
     }
+    let rec: { bundle_files: string[] };
+    try {
+      rec = await pb.collection('content_items').update<{ bundle_files: string[] }>(recordId, form);
+    } catch (err) {
+      throw new Error(`Upload failed for “${batch[0].path}”: ${err instanceof Error ? err.message : 'unknown error'}`);
+    }
+    const added = rec.bundle_files.slice(stored.length);
+    if (added.length !== batch.length) throw new Error('Unexpected storage response while uploading the project.');
+    batch.forEach(({ path }, k) => (manifest[path] = added[k]));
+    stored = rec.bundle_files;
+    done += batch.length;
+    onProgress?.(done, files.length, batch[batch.length - 1].path);
   }
-  await walk(bundlePrefix);
 
-  for (let i = 0; i < paths.length; i += 500) {
-    const { error } = await bucket.remove(paths.slice(i, i + 500));
-    if (error) throw error;
-  }
+  return { manifest, entryPath, hasHtmlEntry: summary.hasHtmlEntry };
 }
 
 /* ───────────── Rendering helper ───────────── */
 
 /**
- * Supabase Storage serves .html as text/plain, so pages can't be framed by URL.
- * Fetch the HTML and add a <base> pointing at its folder so relative CSS/JS/asset/fetch
- * requests resolve against the bundle in Storage.
+ * We render pages via srcdoc (so the sandbox decides the origin), which means relative URLs need a
+ * <base>. Fetch the HTML and add a <base> pointing at its folder so relative CSS/JS/asset/fetch
+ * requests resolve against the bundle (served by /api/bundles) or the file's storage folder.
  */
 export async function fetchHtmlWithBase(entryUrl: string, extraHead = ''): Promise<string> {
-  const res = await fetch(entryUrl);
+  const absolute = new URL(entryUrl, window.location.href).href;
+  const res = await fetch(absolute, { credentials: 'same-origin' });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const html = await res.text();
   // extraHead goes first so shims run before any of the page's own scripts.
-  const inject = `${extraHead}<base href="${entryUrl.replace(/[^/]*$/, '')}">`;
+  const inject = `${extraHead}<base href="${absolute.replace(/[^/]*$/, '')}">`;
   if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}${inject}`);
   if (/<!doctype[^>]*>/i.test(html)) return html.replace(/<!doctype[^>]*>/i, (m) => `${m}${inject}`);
   return inject + html;

@@ -1,40 +1,27 @@
-import { useEffect, useState } from 'react';
-import type { Session } from '@supabase/supabase-js';
-import { supabase, supabaseConfigured } from './supabase';
+'use client';
 
-/** Current Supabase session and whether that user is listed in `admins` (null while unknown). */
+import { useEffect, useState } from 'react';
+import { getBrowserClient } from './pocketbase-client';
+import type { UserRecord } from './types';
+
+/** Current PocketBase user and whether they are an admin (null while unknown / signed out). */
 export function useAuth() {
-  const [session, setSession] = useState<Session | null>(null);
-  const [ready, setReady] = useState(!supabaseConfigured);
-  const [isAdmin, setIsAdmin] = useState<boolean | null>(null);
+  const [user, setUser] = useState<UserRecord | null>(null);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    if (!supabaseConfigured) return;
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setReady(true);
-    });
-    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
+    const pb = getBrowserClient();
+    const read = () => setUser(pb.authStore.isValid ? (pb.authStore.record as unknown as UserRecord | null) : null);
+    read();
+    setReady(true);
+    const unsubscribe = pb.authStore.onChange(read);
+    // Refresh once so a role changed on the server (e.g. promoted to admin) is picked up.
+    if (pb.authStore.isValid && pb.authStore.record?.collectionName === 'users') {
+      pb.collection('users').authRefresh().catch(() => pb.authStore.clear());
+    }
+    return unsubscribe;
   }, []);
 
-  const userId = session?.user.id ?? null;
-  useEffect(() => {
-    if (!userId) {
-      setIsAdmin(null);
-      return;
-    }
-    let cancelled = false;
-    supabase
-      .from('admins')
-      .select('user_id')
-      .eq('user_id', userId)
-      .maybeSingle()
-      .then(({ data }) => !cancelled && setIsAdmin(Boolean(data)));
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
-
-  return { session, ready, isAdmin, signOut: () => supabase.auth.signOut() };
+  const isAdmin = user ? user.role === 'admin' : null;
+  return { user, ready, isAdmin, signOut: () => getBrowserClient().authStore.clear() };
 }

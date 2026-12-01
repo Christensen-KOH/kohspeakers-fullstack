@@ -1,14 +1,25 @@
-import { useEffect, useState } from 'react';
-import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import staticGames from 'virtual:static-games';
+'use client';
+
+import { useEffect, useState, type ReactNode } from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import Logo from './Logo';
 import Icon, { type IconName } from './Icon';
 import { Drawer, DropdownMenu } from './ui';
 import { QuickBookProvider, useQuickBook } from './QuickBook';
 import { CONTACT, SOCIALS } from '../data/site';
-import { supabase, supabaseConfigured } from '../lib/supabase';
 import { useAuth } from '../lib/useAuth';
 
+/** next/link with react-router's NavLink behaviour: adds `active` when the route matches. */
+function NavLink({ href, end, className, children }: { href: string; end?: boolean; className: string; children: ReactNode }) {
+  const pathname = usePathname() ?? '/';
+  const active = end ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
+  return (
+    <Link href={href} className={`${className}${active ? ' active' : ''}`} aria-current={active ? 'page' : undefined}>
+      {children}
+    </Link>
+  );
+}
 interface MenuLink {
   to: string;
   label: string;
@@ -32,40 +43,18 @@ const RESOURCE_LINKS: MenuLink[] = [
   { to: '/resources?type=video', label: 'Video Lessons', desc: 'Short explainers to watch', icon: 'video' },
 ];
 
-interface FeaturedGame {
+export interface FeaturedGame {
   to: string;
   title: string;
   cover: string | null;
   level: string;
 }
-
-/** Newest published game for the Games menu, falling back to a bundled game. */
-function useFeaturedGame(): FeaturedGame | null {
-  const fallback = staticGames[0] ? { to: `/games/local-${staticGames[0].slug}`, title: staticGames[0].title, cover: null, level: 'All Levels' } : null;
-  const [game, setGame] = useState<FeaturedGame | null>(fallback);
-  useEffect(() => {
-    if (!supabaseConfigured) return;
-    supabase
-      .from('content_items')
-      .select('id,title,cover_url,level')
-      .eq('section', 'games')
-      .eq('published', true)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data) setGame({ to: `/games/${data.id}`, title: data.title, cover: data.cover_url, level: data.level });
-      });
-  }, []);
-  return game;
-}
-
 function MenuList({ links }: { links: MenuLink[] }) {
   return (
     <ul className="menu-list">
       {links.map((l) => (
         <li key={l.to}>
-          <Link to={l.to} className="menu-item">
+          <Link href={l.to} className="menu-item">
             <span className="menu-icon"><Icon name={l.icon} /></span>
             <span>
               <strong>{l.label}</strong>
@@ -80,7 +69,7 @@ function MenuList({ links }: { links: MenuLink[] }) {
 
 function FeaturedCard({ game }: { game: FeaturedGame }) {
   return (
-    <Link to={game.to} className="featured-card">
+    <Link href={game.to} className="featured-card">
       <span className="featured-cover">
         {game.cover ? <img src={game.cover} alt="" /> : <span className="cover-fallback g0"><Icon name="gamepad" /></span>}
         <span className="badge badge-accent">Latest game</span>
@@ -103,7 +92,7 @@ function MobileSection({ label, links, current }: { label: string; links: MenuLi
         <ul>
           {links.map((l) => (
             <li key={l.to}>
-              <Link to={l.to} className="m-sub">
+              <Link href={l.to} className="m-sub">
                 <Icon name={l.icon} /> {l.label}
               </Link>
             </li>
@@ -114,15 +103,14 @@ function MobileSection({ label, links, current }: { label: string; links: MenuLi
   );
 }
 
-function Header() {
+function Header({ featured }: { featured: FeaturedGame | null }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const { pathname, search } = useLocation();
+  const pathname = usePathname() ?? '/';
   const { openQuickBook } = useQuickBook();
-  const { isAdmin, signOut } = useAuth();
-  const featured = useFeaturedGame();
+  const { user, isAdmin, signOut } = useAuth();
 
   // Close the mobile drawer after navigation.
-  useEffect(() => setDrawerOpen(false), [pathname, search]);
+  useEffect(() => setDrawerOpen(false), [pathname]);
 
   const inGames = pathname.startsWith('/games');
   const inResources = pathname.startsWith('/resources');
@@ -131,12 +119,12 @@ function Header() {
     <>
       <header className="navbar">
         <div className="container navbar-inner">
-          <Link to="/" className="brand" aria-label="KOH Speakers home">
+          <Link href="/" className="brand" aria-label="KOH Speakers home">
             <Logo />
           </Link>
 
           <nav className="nav-links" aria-label="Main">
-            <NavLink to="/" end className="nav-link">Home</NavLink>
+            <NavLink href="/" end className="nav-link">Home</NavLink>
             <DropdownMenu label="Games" hover active={inGames} triggerClassName="nav-link" panelClassName="mega">
               <div className="mega-grid">
                 <div>
@@ -148,7 +136,7 @@ function Header() {
                   {featured ? (
                     <FeaturedCard game={featured} />
                   ) : (
-                    <Link to="/games" className="featured-card">
+                    <Link href="/games" className="featured-card">
                       <span className="featured-cover">
                         <span className="cover-fallback g4"><Icon name="sparkles" /></span>
                       </span>
@@ -163,8 +151,8 @@ function Header() {
               <span className="menu-heading">Teaching library</span>
               <MenuList links={RESOURCE_LINKS} />
             </DropdownMenu>
-            <NavLink to="/about" className="nav-link">About</NavLink>
-            <NavLink to="/contact" className="nav-link">Contact</NavLink>
+            <NavLink href="/about" className="nav-link">About</NavLink>
+            <NavLink href="/contact" className="nav-link">Contact</NavLink>
           </nav>
 
           <div className="nav-actions">
@@ -187,9 +175,13 @@ function Header() {
                   <span><strong>Sign out</strong></span>
                 </button>
               </DropdownMenu>
+            ) : user ? (
+              <Link href="/dashboard" className="icon-btn" aria-label="My dashboard" title="My dashboard">
+                <Icon name="trophy" />
+              </Link>
             ) : (
-              <Link to="/admin" className="icon-btn" aria-label="Teacher Studio" title="Teacher Studio">
-                <Icon name="lock" />
+              <Link href="/account" className="icon-btn" aria-label="Sign in" title="Sign in">
+                <Icon name="user" />
               </Link>
             )}
             <button type="button" className="btn btn-primary" onClick={() => openQuickBook()}>
@@ -229,20 +221,26 @@ function Header() {
           </button>
         }
       >
-        <nav aria-label="Mobile">
+        <nav
+          aria-label="Mobile"
+          onClick={(e) => {
+            // Query-only navigations (e.g. ?level=Beginner) don't change the pathname.
+            if ((e.target as Element).closest('a')) setDrawerOpen(false);
+          }}
+        >
           <ul className="m-nav">
-            <li><NavLink to="/" end className="m-link">Home</NavLink></li>
+            <li><NavLink href="/" end className="m-link">Home</NavLink></li>
             <MobileSection label="Games" links={GAME_LINKS} current={inGames} />
             <MobileSection label="Resources" links={RESOURCE_LINKS} current={inResources} />
-            <li><NavLink to="/about" className="m-link">About</NavLink></li>
-            <li><NavLink to="/contact" className="m-link">Contact</NavLink></li>
+            <li><NavLink href="/about" className="m-link">About</NavLink></li>
+            <li><NavLink href="/contact" className="m-link">Contact</NavLink></li>
           </ul>
           <div className="m-studio">
             <span className="menu-heading">Teacher Studio</span>
             {isAdmin ? (
               <ul>
-                <li><Link to="/admin" className="m-sub"><Icon name="upload" /> Publish Content</Link></li>
-                <li><Link to="/admin?tab=bookings" className="m-sub"><Icon name="calendar" /> Bookings</Link></li>
+                <li><Link href="/admin" className="m-sub"><Icon name="upload" /> Publish Content</Link></li>
+                <li><Link href="/admin?tab=bookings" className="m-sub"><Icon name="calendar" /> Bookings</Link></li>
                 <li>
                   <button type="button" className="m-sub" onClick={() => signOut()}>
                     <Icon name="logout" /> Sign out
@@ -250,8 +248,23 @@ function Header() {
                 </li>
               </ul>
             ) : (
-              <Link to="/admin" className="m-sub"><Icon name="lock" /> Teacher sign-in</Link>
+              <Link href="/admin" className="m-sub"><Icon name="lock" /> Teacher sign-in</Link>
             )}
+          </div>
+          <div className="m-studio">
+            <span className="menu-heading">Students</span>
+            {user && !isAdmin ? (
+              <ul>
+                <li><Link href="/dashboard" className="m-sub"><Icon name="trophy" /> My dashboard</Link></li>
+                <li>
+                  <button type="button" className="m-sub" onClick={() => signOut()}>
+                    <Icon name="logout" /> Sign out
+                  </button>
+                </li>
+              </ul>
+            ) : !user ? (
+              <Link href="/account" className="m-sub"><Icon name="user" /> Student sign-in / register</Link>
+            ) : null}
           </div>
         </nav>
       </Drawer>
@@ -280,17 +293,17 @@ function Footer() {
         <div>
           <h4>Explore</h4>
           <ul>
-            <li><Link to="/games">Games Arcade</Link></li>
-            <li><Link to="/resources">Teaching Resources</Link></li>
-            <li><Link to="/about">About Us</Link></li>
+            <li><Link href="/games">Games Arcade</Link></li>
+            <li><Link href="/resources">Teaching Resources</Link></li>
+            <li><Link href="/about">About Us</Link></li>
           </ul>
         </div>
         <div>
           <h4>Lessons</h4>
           <ul>
-            <li><Link to="/book">Book a Lesson</Link></li>
-            <li><Link to="/book?tutor=Christensen">With Christensen</Link></li>
-            <li><Link to="/book?tutor=Maria">With Maria</Link></li>
+            <li><Link href="/book">Book a Lesson</Link></li>
+            <li><Link href="/book?tutor=Christensen">With Christensen</Link></li>
+            <li><Link href="/book?tutor=Maria">With Maria</Link></li>
           </ul>
         </div>
         <div>
@@ -298,8 +311,8 @@ function Footer() {
           <ul>
             <li><a href={CONTACT.whatsapp} target="_blank" rel="noreferrer">WhatsApp {CONTACT.whatsappLabel}</a></li>
             <li><a href={`mailto:${CONTACT.email}`}>{CONTACT.email}</a></li>
-            <li><Link to="/contact">Contact page</Link></li>
-            <li><Link to="/admin">Teacher Studio</Link></li>
+            <li><Link href="/contact">Contact page</Link></li>
+            <li><Link href="/admin">Teacher Studio</Link></li>
           </ul>
         </div>
       </div>
@@ -311,13 +324,11 @@ function Footer() {
   );
 }
 
-export default function Layout() {
+export default function Layout({ featured, children }: { featured: FeaturedGame | null; children: ReactNode }) {
   return (
     <QuickBookProvider>
-      <Header />
-      <main>
-        <Outlet />
-      </main>
+      <Header featured={featured} />
+      <main>{children}</main>
       <Footer />
     </QuickBookProvider>
   );

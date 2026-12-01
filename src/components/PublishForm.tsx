@@ -1,6 +1,8 @@
+'use client';
+
 import { useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import Icon, { type IconName } from './Icon';
-import { MATERIALS_BUCKET, supabase } from '../lib/supabase';
+import { getBrowserClient } from '../lib/pocketbase-client';
 import { LEVELS, type ResourceType, type Section } from '../lib/types';
 import {
   collectFromDataTransfer,
@@ -8,7 +10,7 @@ import {
   collectFromZip,
   formatBytes,
   normalizeBundle,
-  uploadBundle,
+  uploadBundleToRecord,
   type BundleSummary,
 } from '../lib/bundleUploader';
 import { fetchRepoInfo, parseGitHubUrl, repoFilesAsBundle, repoUrl, type RepoInfo } from '../lib/github';
@@ -34,18 +36,13 @@ const FILE_KINDS: { value: FileKind; label: string; accept?: string }[] = [
   { value: 'link', label: 'External URL' },
 ];
 
-function safeName(name: string) {
-  return name.toLowerCase().replace(/[^a-z0-9.\-_]+/g, '-').replace(/-+/g, '-');
-}
-
-async function uploadFile(file: File, folder: string) {
-  const path = `${folder}/${Date.now()}-${safeName(file.name)}`;
-  const { error } = await supabase.storage
-    .from(MATERIALS_BUCKET)
-    .upload(path, file, { contentType: file.type || undefined, upsert: false });
-  if (error) throw error;
-  const { data } = supabase.storage.from(MATERIALS_BUCKET).getPublicUrl(path);
-  return { path, url: data.publicUrl };
+/** Readable message from a PocketBase ClientResponseError (field errors included). */
+function pbMessage(err: unknown): string {
+  const e = err as { message?: string; response?: { data?: Record<string, { message?: string }> } };
+  const fields = Object.entries(e?.response?.data ?? {})
+    .map(([k, v]) => `${k}: ${v?.message ?? 'invalid'}`)
+    .join('; ');
+  return [e?.message ?? 'Upload failed.', fields].filter(Boolean).join(' — ');
 }
 
 /* ─────────────────────────── drop zones ─────────────────────────── */
@@ -176,6 +173,8 @@ export default function PublishForm({ onPublished }: { onPublished: () => void }
   const [level, setLevel] = useState<string>('All Levels');
   const [published, setPublished] = useState(true);
   const [cover, setCover] = useState<File | null>(null);
+  const [isPremium, setIsPremium] = useState(false);
+  const [priceRub, setPriceRub] = useState('');
 
   // Single file
   const [kind, setKind] = useState<FileKind>('html');
@@ -258,6 +257,8 @@ export default function PublishForm({ onPublished }: { onPublished: () => void }
     setLevel('All Levels');
     setPublished(true);
     setCover(null);
+    setIsPremium(false);
+    setPriceRub('');
     setFile(null);
     setExternalUrl('');
     setFolder(null);
@@ -275,83 +276,91 @@ export default function PublishForm({ onPublished }: { onPublished: () => void }
     setBusy(true);
     setMessage(null);
     setProgress(null);
+    const pb = getBrowserClient();
+    let createdId: string | null = null;
     try {
-      const row: {
-        resource_type: ResourceType;
-        file_url: string | null;
-        file_path: string | null;
-        bundle_prefix: string | null;
-        repo_url: string | null;
-        external_url: string | null;
-      } = { resource_type: 'link', file_url: null, file_path: null, bundle_prefix: null, repo_url: null, external_url: null };
+      let resourceType: ResourceType = 'link';
+      let singleFile: File | null = null;
+      let bundle: BundleSummary | null = null;
+      let external = '';
+      let repoLink = '';
 
       if (mode === 'file') {
         if (kind === 'link') {
           if (!/^https?:\/\//i.test(externalUrl.trim())) throw new Error('Please paste a full URL starting with https://');
-          row.external_url = externalUrl.trim();
+          external = externalUrl.trim();
         } else {
           if (!file) throw new Error('Please choose a file to upload.');
-          setProgress('Uploading file 1 of 1…');
-          const up = await uploadFile(file, section);
-          Object.assign(row, { resource_type: kind, file_url: up.url, file_path: up.path });
+          resourceType = kind;
+          singleFile = file;
         }
       } else if (mode === 'folder') {
         if (!folder) throw new Error('Please choose a project folder.');
-        const up = await uploadBundle(folder, onProgress);
-        Object.assign(row, { resource_type: 'bundle', file_url: up.entryUrl, bundle_prefix: up.bundlePrefix });
+        resourceType = 'bundle';
+        bundle = folder;
       } else if (mode === 'zip') {
         if (!zipFile || !zipSummary) throw new Error('Please choose a valid .zip file.');
         if (zipChoice === 'download') {
-          setProgress('Uploading file 1 of 1…');
-          const up = await uploadFile(zipFile, section);
-          Object.assign(row, { resource_type: 'zip', file_url: up.url, file_path: up.path });
+          resourceType = 'zip';
+          singleFile = zipFile;
         } else {
-          const up = await uploadBundle(zipSummary, onProgress);
-          Object.assign(row, { resource_type: 'bundle', file_url: up.entryUrl, bundle_prefix: up.bundlePrefix });
+          resourceType = 'bundle';
+          bundle = zipSummary;
         }
       } else {
         if (!repo) throw new Error('Fetch the repository info first.');
-        row.repo_url = repoUrl(repo);
+        repoLink = repoUrl(repo);
         if (ghChoice === 'link') {
           if (!/^https?:\/\//i.test(liveUrl.trim())) throw new Error('Enter the live deployed URL (Netlify, GitHub Pages, …).');
-          row.external_url = liveUrl.trim();
+          external = liveUrl.trim();
         } else {
           if (repo.truncated) throw new Error('This repository is too large to import. Link its live URL instead.');
           const folderToImport = repo.hasIndexHtml ? '' : repo.builtFolder ?? '';
           const summary = normalizeBundle(repoFilesAsBundle(repo, token.trim() || undefined, folderToImport));
           if (!summary.hasHtmlEntry) throw new Error('No HTML page found to import. Link the live URL or upload the built folder instead.');
-          const up = await uploadBundle(summary, onProgress);
-          Object.assign(row, { resource_type: 'bundle', file_url: up.entryUrl, bundle_prefix: up.bundlePrefix });
+          resourceType = 'bundle';
+          bundle = summary;
         }
       }
 
-      let cover_url: string | null = null;
-      let cover_path: string | null = null;
-      if (cover) {
-        setProgress('Uploading cover image…');
-        const up = await uploadFile(cover, 'covers');
-        cover_url = up.url;
-        cover_path = up.path;
+      const price = Number(priceRub);
+      const form = new FormData();
+      form.append('section', section);
+      form.append('title', title.trim());
+      form.append('description', description.trim());
+      form.append('level', level);
+      form.append('resource_type', resourceType);
+      form.append('external_url', external);
+      form.append('repo_url', repoLink);
+      form.append('is_premium', String(isPremium));
+      form.append('price_rub', String(isPremium && Number.isFinite(price) && price > 0 ? Math.round(price) : 0));
+      // Bundles stay hidden until every file has uploaded.
+      form.append('published', String(bundle ? false : published));
+      if (singleFile) form.append('file', singleFile);
+      if (cover) form.append('cover', cover);
+
+      setProgress(singleFile ? 'Uploading file 1 of 1…' : cover ? 'Uploading cover image…' : 'Saving…');
+      const rec = await pb.collection('content_items').create(form);
+      createdId = rec.id;
+
+      if (bundle) {
+        const up = await uploadBundleToRecord(pb, rec.id, bundle, onProgress);
+        setProgress('Saving…');
+        await pb.collection('content_items').update(rec.id, {
+          bundle_manifest: up.manifest,
+          entry_file: up.entryPath,
+          published,
+        });
       }
 
-      setProgress('Saving…');
-      const { error } = await supabase.from('content_items').insert({
-        section,
-        title: title.trim(),
-        description: description.trim() || null,
-        level,
-        published,
-        cover_url,
-        cover_path,
-        ...row,
-      });
-      if (error) throw error;
-
+      createdId = null;
       resetAll();
-      setMessage({ ok: true, text: 'Published! It now appears on the site.' });
+      setMessage({ ok: true, text: published ? 'Published! It now appears on the site.' : 'Saved as hidden. Publish it from the library when ready.' });
       onPublished();
     } catch (err) {
-      setMessage({ ok: false, text: err instanceof Error ? err.message : 'Upload failed.' });
+      // Roll back a half-uploaded project (PocketBase deletes its stored files with the record).
+      if (createdId) await pb.collection('content_items').delete(createdId).catch(() => {});
+      setMessage({ ok: false, text: err instanceof Error && !('response' in err) ? err.message : pbMessage(err) });
     } finally {
       setBusy(false);
       setProgress(null);
@@ -586,6 +595,15 @@ export default function PublishForm({ onPublished }: { onPublished: () => void }
         <span className="field-label">Cover image (optional)</span>
         <DropZone label="Add a cover image" hint="16:9 works best · JPG, PNG or WebP" accept="image/*" file={cover} onFile={setCover} icon="image" />
       </div>
+      <label className="check">
+        <input type="checkbox" checked={isPremium} onChange={(e) => setIsPremium(e.target.checked)} /> Premium module (requires purchase)
+      </label>
+      {isPremium && (
+        <div className="field">
+          <label htmlFor="pub-price">Price (₽)</label>
+          <input id="pub-price" type="number" min={1} step={1} inputMode="numeric" value={priceRub} onChange={(e) => setPriceRub(e.target.value)} required />
+        </div>
+      )}
       <label className="check">
         <input type="checkbox" checked={published} onChange={(e) => setPublished(e.target.checked)} /> Publish immediately
       </label>

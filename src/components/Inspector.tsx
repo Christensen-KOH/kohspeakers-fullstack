@@ -1,4 +1,6 @@
-import { Link } from 'react-router-dom';
+'use client';
+
+import Link from 'next/link';
 import Icon, { type IconName } from './Icon';
 import { gradientFor, TYPE_ICON } from './ContentCard';
 import { Drawer, Modal } from './ui';
@@ -83,7 +85,7 @@ export function ActionButton({ action, className = 'btn btn-primary' }: { action
   const icon = <Icon name={action.icon} filled={action.icon === 'play'} />;
   if (action.to)
     return (
-      <Link to={action.to} className={className}>
+      <Link href={action.to} className={className}>
         {icon} {action.label}
       </Link>
     );
