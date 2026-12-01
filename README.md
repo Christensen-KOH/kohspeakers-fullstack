@@ -5,13 +5,24 @@ Server-rendered rewrite of `kohspeakers-website`. The original Vite + Supabase s
 ## Local setup
 
 1. `npm install`
-2. Download PocketBase (v0.29+) for your OS into `pocketbase/` (git-ignored) and run it from the repo root so it picks up the migrations and hooks:
+2. Download PocketBase (tested with v0.40.6) for your OS from https://github.com/pocketbase/pocketbase/releases into `pocketbase/` (git-ignored). `pb_data/` (the database) is created on first start and is git-ignored too.
+3. **Set `KOH_ADMIN_EMAILS` *before* starting PocketBase**, then run it from the repo root so it picks up the migrations and hooks. The variable is read by PocketBase (not Next.js) and lists who becomes an admin:
+
+   PowerShell (Windows):
+   ```powershell
+   $env:KOH_ADMIN_EMAILS = 'you@example.com,mariyas20092014@gmail.com'
+   .\pocketbase\pocketbase.exe serve --migrationsDir=pb_migrations --hooksDir=pb_hooks --dir=pb_data
    ```
-   KOH_ADMIN_EMAILS=you@example.com,mariyas20092014@gmail.com ./pocketbase/pocketbase serve --migrationsDir=pb_migrations --hooksDir=pb_hooks --dir=pb_data
+   bash (Linux VPS / macOS):
+   ```bash
+   KOH_ADMIN_EMAILS='you@example.com,mariyas20092014@gmail.com' ./pocketbase/pocketbase serve --migrationsDir=pb_migrations --hooksDir=pb_hooks --dir=pb_data
    ```
-   Create the superuser at http://127.0.0.1:8090/_/ when prompted.
-3. Create the admin accounts in the dashboard (**users → New record, tick "Verified"**). Verified accounts listed in `KOH_ADMIN_EMAILS` get `role = "admin"`; everyone else is a `student`.
-4. `.env.local` (see `.env.example`) → `npm run dev` → http://localhost:3000
+   On first start, open http://127.0.0.1:8090/_/ and create the **superuser** (dashboard owner). Put the same email/password in `.env.local` as `POCKETBASE_SUPERUSER_EMAIL` / `POCKETBASE_SUPERUSER_PASSWORD` — the payment webhook uses it.
+4. **Create each admin account in the PocketBase dashboard and tick "Verified".** Go to *Collections → users → New record*, enter the email (one listed in `KOH_ADMIN_EMAILS`) and a password, switch **Verified** on, and save. The account gets `role = "admin"` automatically.
+   - Admin promotion **only** applies to verified accounts. This stops anyone from claiming an admin email by registering it on the site first — such an account stays a `student`.
+   - If an admin account was created without "Verified", edit it, switch **Verified** on, and sign in again: it is promoted on that sign-in.
+   - Everyone who registers on `/account` is a `student` and cannot change their own role.
+5. Copy `.env.example` → `.env.local`, fill it in, then `npm run dev` → http://localhost:3000 (Teacher Studio at `/admin`).
 
 ## Layout
 

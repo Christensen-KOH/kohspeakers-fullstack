@@ -172,9 +172,17 @@ p { color: var(--muted); }
 .nav-link.active { color: var(--primary-600); background: var(--primary-50); }
 .nav-actions { display: none; align-items: center; gap: 10px; }
 .nav-toggle { margin-left: auto; }
-@media (min-width: 960px) {
+/* Desktop nav needs ~990px (logo + 5 links + actions); below 1024px the slide-over drawer takes over. */
+@media (min-width: 1024px) {
   .nav-links, .nav-actions { display: flex; }
   .nav-toggle { display: none; }
+}
+/* Tighter spacing just above the breakpoint so the bar (incl. the admin "Studio" menu) never overflows. */
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .navbar-inner { gap: 12px; }
+  .nav-links { gap: 2px; }
+  .nav-link { padding: 8px 12px; }
+  .nav-actions { gap: 8px; }
 }
 
 /* ───────────── Dropdown menus ───────────── */

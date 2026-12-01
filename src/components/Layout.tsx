@@ -251,21 +251,24 @@ function Header({ featured }: { featured: FeaturedGame | null }) {
               <Link href="/admin" className="m-sub"><Icon name="lock" /> Teacher sign-in</Link>
             )}
           </div>
-          <div className="m-studio">
-            <span className="menu-heading">Students</span>
-            {user && !isAdmin ? (
-              <ul>
-                <li><Link href="/dashboard" className="m-sub"><Icon name="trophy" /> My dashboard</Link></li>
-                <li>
-                  <button type="button" className="m-sub" onClick={() => signOut()}>
-                    <Icon name="logout" /> Sign out
-                  </button>
-                </li>
-              </ul>
-            ) : !user ? (
-              <Link href="/account" className="m-sub"><Icon name="user" /> Student sign-in / register</Link>
-            ) : null}
-          </div>
+          {/* Admins manage the site from the Studio section above, so they get no Students section. */}
+          {!isAdmin && (
+            <div className="m-studio">
+              <span className="menu-heading">Students</span>
+              {user ? (
+                <ul>
+                  <li><Link href="/dashboard" className="m-sub"><Icon name="trophy" /> My dashboard</Link></li>
+                  <li>
+                    <button type="button" className="m-sub" onClick={() => signOut()}>
+                      <Icon name="logout" /> Sign out
+                    </button>
+                  </li>
+                </ul>
+              ) : (
+                <Link href="/account" className="m-sub"><Icon name="user" /> Student sign-in / register</Link>
+              )}
+            </div>
+          )}
         </nav>
       </Drawer>
     </>
