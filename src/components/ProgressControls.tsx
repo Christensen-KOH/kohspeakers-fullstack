@@ -58,7 +58,7 @@ export default function ProgressControls({ itemId, frameRef }: { itemId: string;
   }
 
   async function save(patch: { score?: number; completed?: boolean }) {
-    if (!user) return;
+    if (!user || busy) return;
     const pb = getBrowserClient();
     setBusy(true);
     setStatus(null);
@@ -95,7 +95,14 @@ export default function ProgressControls({ itemId, frameRef }: { itemId: string;
           <label htmlFor="progress-score">Score</label>
           <div className="input-row">
             <input id="progress-score" type="number" min={0} step={1} inputMode="numeric" value={score} onChange={(e) => setScore(e.target.value)} />
-            <button type="button" className="btn btn-primary btn-sm" disabled={busy || !validScore} onClick={() => save({ score: Math.round(parsed) })}>
+            {/* aria-disabled, not disabled: disabling the focused button would blur it and close the menu. */}
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              aria-disabled={busy || !validScore}
+              style={busy || !validScore ? { opacity: 0.6, cursor: 'not-allowed' } : undefined}
+              onClick={() => validScore && save({ score: Math.round(parsed) })}
+            >
               Save Score
             </button>
           </div>
@@ -103,7 +110,7 @@ export default function ProgressControls({ itemId, frameRef }: { itemId: string;
         <button
           type="button"
           className={`btn btn-sm btn-block ${record?.completed ? 'btn-secondary' : 'btn-primary'}`}
-          disabled={busy}
+          aria-disabled={busy}
           onClick={() => save({ completed: !record?.completed, ...(validScore ? { score: Math.round(parsed) } : {}) })}
         >
           <Icon name="check" /> {record?.completed ? 'Mark as not completed' : 'Mark Completed'}
